@@ -138,7 +138,6 @@ src/
   README.md                    the public GPIO/PPS contract
 docs/
   gpio_event_design.md
-  nora_migration.md            where these bytes come from, and what changed
 ```
 
 `nora_gpio_dspic33ak_reg.h` is the only place that touches the raw GPIO SFRs as
@@ -441,10 +440,8 @@ automatically and the driver body stays device-neutral.
   interrupt priority, or IEC enable bits in `nora_gpio_event_attach()`.
   Optional IRQ helpers are available when the application wants the HAL to hide
   the scattered CNxIP/CNxIF/CNxIE symbols.
-* CMSIS-Driver GPIO-style wrappers are intentionally kept in separate
-  repositories, such as `dspic33ak-gpio-cmsis-driver`. That wrapper still expects
-  the pre-NORA file and symbol names and needs updating before it can sync again
-  — see [docs/nora_migration.md](docs/nora_migration.md).
+* Some CMSIS-Driver GPIO wrappers, such as `dspic33ak-gpio-cmsis-driver`, still
+  expect the pre-NORA file and symbol names. They are incompatible until updated.
 * This HAL checks whether a GPIO port exists in the selected device header. It
   does not check whether a specific package exposes that pin. Package-level and
   board-level pin validity must be handled by the board layer.
