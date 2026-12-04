@@ -13,3 +13,9 @@ board-level pin names rather than raw RP values or packed-pin numbers.
 The current dsPIC33AK backend files are named `*_dspic33ak.*`. Backend-specific
 register access and device conditionals belong there; applications include only
 the public `nora_*.h` headers.
+
+For dsPIC33AK1024MPS614 with EA DFP 0.2.350,
+`nora_pps_ak1024_ea_compat.h` temporarily supplies the missing output codes from
+DS70005663A Table 11-21. A pack/version change or native code addition stops
+compilation for review. Once all required native codes are verified, remove
+that header and its PPS backend include together.
