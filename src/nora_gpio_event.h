@@ -42,7 +42,12 @@ typedef enum
  * Callbacks live in one pool of NORA_GPIO_EVENT_SLOT_COUNT slots shared by
  * every port. attach() on a pin that already holds a slot reuses it; otherwise
  * it takes a free slot, and returns false without touching the pin when none
- * is left. Override the size with -DNORA_GPIO_EVENT_SLOT_COUNT=<n> (1..128). */
+ * is left. Override the size with -DNORA_GPIO_EVENT_SLOT_COUNT=<n> (1..128)
+ * consistently for every translation unit. Check attach() before enabling CN.
+ * The ISR visits up to eight ports and sixteen bits per pending port, and
+ * linearly searches at most SLOT_COUNT entries for each owned pending pin.
+ * Callback execution adds to this cost; increasing the pool needs a timing
+ * review for the application's interrupt deadlines. */
 #ifndef NORA_GPIO_EVENT_SLOT_COUNT
 #define NORA_GPIO_EVENT_SLOT_COUNT 4u
 #endif
