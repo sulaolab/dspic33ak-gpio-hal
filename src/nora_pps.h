@@ -187,8 +187,9 @@ typedef enum
      * The rule that decides membership: for every peripheral family this enum
      * already covers, carry every instance either family's device headers
      * define. It is deliberately not "every PPS-capable signal on both
-     * families" -- OCM, SENT, QEI, BISS and PTGTRG are absent from the enum
-     * entirely, and stay absent until something needs them.
+     * families" -- SENT, QEI, BISS and PTGTRG are absent from the enum
+     * entirely, and stay absent until something needs them. (OCM was in that
+     * list until a CCP Output Compare driver needed it; see the end.)
      */
     NORA_PPS_OUTPUT_SS4,
     NORA_PPS_OUTPUT_SCK4,
@@ -224,7 +225,22 @@ typedef enum
     NORA_PPS_OUTPUT_REFO2,
 
     /* Second CAN: dsPIC33AK512MPS512 defines _RPOUT_CAN2TX. */
-    NORA_PPS_OUTPUT_CAN2TX
+    NORA_PPS_OUTPUT_CAN2TX,
+
+    /*
+     * SCCP/MCCP Output Compare outputs (see hal_ccp_output_compare). OCM1..OCM8
+     * is the union: dsPIC33AK512MPS512, dsPIC33CK256MP508 and dsPIC33CK1024MP710
+     * define eight, dsPIC33AK128MC106 and dsPIC33CK64MC105 four. No part of
+     * either family defines _RPOUT_OCM9, even where a ninth CCP exists.
+     */
+    NORA_PPS_OUTPUT_OCM1,
+    NORA_PPS_OUTPUT_OCM2,
+    NORA_PPS_OUTPUT_OCM3,
+    NORA_PPS_OUTPUT_OCM4,
+    NORA_PPS_OUTPUT_OCM5,
+    NORA_PPS_OUTPUT_OCM6,
+    NORA_PPS_OUTPUT_OCM7,
+    NORA_PPS_OUTPUT_OCM8
 } nora_pps_output_t;
 
 /*
@@ -299,7 +315,23 @@ typedef enum
     NORA_PPS_INPUT_REFI2,
 
     /* Second CAN: dsPIC33AK512MPS512 defines _CAN2RXR. */
-    NORA_PPS_INPUT_CAN2RX
+    NORA_PPS_INPUT_CAN2RX,
+
+    /*
+     * SCCP/MCCP external time-base clock inputs (CCPxCON1.CLKSEL = TCKI; see
+     * hal_ccp_output_compare and hal_ccp_input_capture). dsPIC33AK512MPS512,
+     * dsPIC33CK256MP508 and dsPIC33CK1024MP710 define _TCKI1R.._TCKI9R,
+     * dsPIC33CK64MC105 four, and the dsPIC33AK128MC106 DFP none.
+     */
+    NORA_PPS_INPUT_TCKI1,
+    NORA_PPS_INPUT_TCKI2,
+    NORA_PPS_INPUT_TCKI3,
+    NORA_PPS_INPUT_TCKI4,
+    NORA_PPS_INPUT_TCKI5,
+    NORA_PPS_INPUT_TCKI6,
+    NORA_PPS_INPUT_TCKI7,
+    NORA_PPS_INPUT_TCKI8,
+    NORA_PPS_INPUT_TCKI9
 } nora_pps_input_t;
 
 /*
@@ -321,6 +353,15 @@ void nora_pps_lock(void);     /* IOLOCK = 1 : PPS registers protected */
  * signal on-chip only, and there is no GPIO configuration step to do first.
  */
 bool nora_pps_route_output(nora_pps_output_t output, nora_gpio_rp_t rp);
+
+/*
+ * Return an RP output slot to its reset "Default Port" selection (function code
+ * zero), so the pin is driven by its LAT bit again instead of by a peripheral.
+ * Use it to release a pin that nora_pps_route_output() claimed. The call brackets
+ * IOLOCK and returns false, writing nothing, when the selected device has no such
+ * RP output slot. Same contract and name as the dsPIC33CK NORA HAL.
+ */
+bool nora_pps_clear_output(nora_gpio_rp_t rp);
 
 /*
  * Find the first PHYSICAL RP pin currently carrying a peripheral OUTPUT.
@@ -360,6 +401,17 @@ bool nora_pps_route_input(nora_pps_input_t input, nora_gpio_rp_t rp);
 bool nora_pinmux_route_input(nora_pps_input_t function, nora_gpio_rp_t rp);
 bool nora_pinmux_route_output(nora_pps_output_t function, nora_gpio_rp_t rp,
                                    bool initial_high);
+
+/*
+ * Write-free check for nora_pinmux_route_output(): true iff that call, with any
+ * initial_high, would succeed for (function, rp) on this device -- the output
+ * function has a PPS output code here, rp is a PHYSICAL remappable pin with an
+ * output-select register, and rp maps to a GPIO pin. Reads and writes no SFR
+ * and does not touch IOLOCK, so a driver can validate every route of a request
+ * before changing anything. Virtual RPV pins return false, as pinmux does.
+ * Same name and contract as the dsPIC33AK/dsPIC33CK sibling NORA HAL.
+ */
+bool nora_pinmux_can_route_output(nora_pps_output_t function, nora_gpio_rp_t rp);
 
 #ifdef __cplusplus
 }

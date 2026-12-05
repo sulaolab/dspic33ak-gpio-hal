@@ -35,9 +35,23 @@ typedef enum
     NORA_GPIO_EVENT_EDGE_EITHER
 } nora_gpio_event_edge_t;
 
-/* Phase 1 attach supports EDGE_EITHER. attach() captures the current PORT
- * level, and the callback receives FALLING/RISING after the ISR compares the
- * captured level with the new PORT level. */
+/* attach() accepts FALLING, RISING or EITHER and captures the current PORT
+ * level. The ISR compares it with the new PORT level and calls back only for
+ * an edge the trigger selects; the callback receives FALLING or RISING.
+ *
+ * Callbacks live in one pool of NORA_GPIO_EVENT_SLOT_COUNT slots shared by
+ * every port. attach() on a pin that already holds a slot reuses it; otherwise
+ * it takes a free slot, and returns false without touching the pin when none
+ * is left. Override the size with -DNORA_GPIO_EVENT_SLOT_COUNT=<n> (1..128)
+ * consistently for every translation unit. Check attach() before enabling CN.
+ * The ISR visits up to eight ports and sixteen bits per pending port, and
+ * linearly searches at most SLOT_COUNT entries for each owned pending pin.
+ * Callback execution adds to this cost; increasing the pool needs a timing
+ * review for the application's interrupt deadlines. */
+#ifndef NORA_GPIO_EVENT_SLOT_COUNT
+#define NORA_GPIO_EVENT_SLOT_COUNT 4u
+#endif
+
 typedef void (*nora_gpio_event_callback_t)(nora_gpio_pin_t pin,
                                                 nora_gpio_event_edge_t edge,
                                                 void *user_data);

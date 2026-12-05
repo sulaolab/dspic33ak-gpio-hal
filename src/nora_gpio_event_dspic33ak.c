@@ -101,6 +101,8 @@ static unsigned                            nora_gpio_event_port_index(nora_gpio_
 static uint8_t                            nora_gpio_event_bit_index(nora_gpio_pin_t pin);
 static uint32_t                           nora_gpio_event_mask(nora_gpio_pin_t pin);
 static bool                               nora_gpio_event_trigger_valid(nora_gpio_event_edge_t trigger);
+static volatile nora_gpio_event_slot_t   *nora_gpio_event_slot_find(nora_gpio_pin_t pin);
+static volatile nora_gpio_event_slot_t   *nora_gpio_event_slot_find_free(void);
 static bool                               nora_gpio_event_trigger_matches(nora_gpio_event_edge_t trigger,
                                                                               nora_gpio_event_edge_t actual_edge);
 static bool                               nora_gpio_event_irq_set_priority(unsigned port_index, uint8_t priority);
@@ -167,7 +169,15 @@ static const nora_gpio_event_regs_t s_event_regs[NORA_GPIO_EVENT_PORT_COUNT] =
 #endif
 };
 
-static nora_gpio_event_slot_t s_event_slots[NORA_GPIO_EVENT_PORT_COUNT][NORA_GPIO_EVENT_PIN_COUNT];
+#if (NORA_GPIO_EVENT_SLOT_COUNT < 1) || \
+    (NORA_GPIO_EVENT_SLOT_COUNT > (NORA_GPIO_EVENT_PORT_COUNT * NORA_GPIO_EVENT_PIN_COUNT))
+#error "NORA_GPIO_EVENT_SLOT_COUNT must be 1..128"
+#endif
+
+/* A slot is in use while its callback is non-null. attach() writes the callback
+ * last and detach() clears it first; the pool is volatile so those stores keep
+ * that order for a CN ISR of another pin that scans the pool meanwhile. */
+static volatile nora_gpio_event_slot_t s_event_slots[NORA_GPIO_EVENT_SLOT_COUNT];
 static volatile uint32_t s_event_owned_masks[NORA_GPIO_EVENT_PORT_COUNT];
 
 
@@ -182,12 +192,21 @@ bool nora_gpio_event_attach(nora_gpio_pin_t pin,
 {
     const nora_gpio_event_regs_t *regs = nora_gpio_event_regs_for(pin);
     unsigned port_index = nora_gpio_event_port_index(pin);
-    uint8_t bit_index = nora_gpio_event_bit_index(pin);
     uint32_t mask = nora_gpio_event_mask(pin);
+    volatile nora_gpio_event_slot_t *slot;
 
     if ((regs == 0) || (callback == 0) || !nora_gpio_event_trigger_valid(trigger))
     {
         return false;
+    }
+    slot = nora_gpio_event_slot_find(pin);
+    if (slot == 0)
+    {
+        slot = nora_gpio_event_slot_find_free();
+    }
+    if (slot == 0)
+    {
+        return false;   /* pool full: the pin and its CN state are untouched */
     }
 
     *regs->cnen0 &= ~mask;
@@ -195,11 +214,12 @@ bool nora_gpio_event_attach(nora_gpio_pin_t pin,
     *regs->cnf          &= ~mask;
     (void)nora_gpio_event_irq_clear_flag(port_index);
 
-    s_event_slots[port_index][bit_index].pin       = pin;
-    s_event_slots[port_index][bit_index].trigger   = trigger;
-    s_event_slots[port_index][bit_index].callback  = callback;
-    s_event_slots[port_index][bit_index].user_data = user_data;
-    s_event_slots[port_index][bit_index].previous_high = ((*regs->port & mask) != 0u);
+    slot->callback      = 0;
+    slot->pin           = pin;
+    slot->trigger       = trigger;
+    slot->user_data     = user_data;
+    slot->previous_high = ((*regs->port & mask) != 0u);
+    slot->callback      = callback;
     s_event_owned_masks[port_index] |= mask;
 
     *regs->cncon |= (NORA_GPIO_EVENT_CNCON_CNSTYLE | NORA_GPIO_EVENT_CNCON_ON);
@@ -214,8 +234,8 @@ bool nora_gpio_event_detach(nora_gpio_pin_t pin)
 {
     const nora_gpio_event_regs_t *regs = nora_gpio_event_regs_for(pin);
     unsigned port_index = nora_gpio_event_port_index(pin);
-    uint8_t bit_index = nora_gpio_event_bit_index(pin);
     uint32_t mask = nora_gpio_event_mask(pin);
+    volatile nora_gpio_event_slot_t *slot = nora_gpio_event_slot_find(pin);
 
     if (regs == 0)
     {
@@ -227,11 +247,14 @@ bool nora_gpio_event_detach(nora_gpio_pin_t pin)
     *regs->cnf          &= ~mask;
     (void)nora_gpio_event_irq_clear_flag(port_index);
 
-    s_event_slots[port_index][bit_index].pin       = 0u;
-    s_event_slots[port_index][bit_index].trigger   = NORA_GPIO_EVENT_EDGE_NONE;
-    s_event_slots[port_index][bit_index].callback  = 0;
-    s_event_slots[port_index][bit_index].user_data = 0;
-    s_event_slots[port_index][bit_index].previous_high = false;
+    if (slot != 0)
+    {
+        slot->callback      = 0;
+        slot->pin           = 0u;
+        slot->trigger       = NORA_GPIO_EVENT_EDGE_NONE;
+        slot->user_data     = 0;
+        slot->previous_high = false;
+    }
     s_event_owned_masks[port_index] &= ~mask;
 
     return true;
@@ -401,7 +424,8 @@ void nora_gpio_event_process_isr(void)
         for (bit_index = 0u; bit_index < NORA_GPIO_EVENT_PIN_COUNT; bit_index++)
         {
             uint32_t bit_mask = (uint32_t)1u << bit_index;
-            nora_gpio_event_slot_t *slot;
+            volatile nora_gpio_event_slot_t *slot;
+            nora_gpio_event_callback_t callback;
             nora_gpio_event_edge_t actual_edge;
             bool current_high;
 
@@ -410,7 +434,11 @@ void nora_gpio_event_process_isr(void)
                 continue;
             }
 
-            slot = &s_event_slots[port_index][bit_index];
+            slot = nora_gpio_event_slot_find((nora_gpio_pin_t)((port_index << 4) | bit_index));
+            if (slot == 0)
+            {
+                continue;
+            }
             current_high = ((port_level & bit_mask) != 0u);
             if (current_high == slot->previous_high)
             {
@@ -422,10 +450,11 @@ void nora_gpio_event_process_isr(void)
                           NORA_GPIO_EVENT_EDGE_FALLING;
             slot->previous_high = current_high;
 
-            if ((slot->callback != 0) &&
+            callback = slot->callback;
+            if ((callback != 0) &&
                 nora_gpio_event_trigger_matches(slot->trigger, actual_edge))
             {
-                slot->callback(slot->pin, actual_edge, slot->user_data);
+                callback(slot->pin, actual_edge, slot->user_data);
             }
         }
 
@@ -469,9 +498,39 @@ static uint32_t nora_gpio_event_mask(nora_gpio_pin_t pin)
     return (uint32_t)1u << nora_gpio_event_bit_index(pin);
 }
 
+static volatile nora_gpio_event_slot_t *nora_gpio_event_slot_find(nora_gpio_pin_t pin)
+{
+    unsigned i;
+
+    for (i = 0u; i < NORA_GPIO_EVENT_SLOT_COUNT; i++)
+    {
+        if ((s_event_slots[i].callback != 0) && (s_event_slots[i].pin == pin))
+        {
+            return &s_event_slots[i];
+        }
+    }
+    return 0;
+}
+
+static volatile nora_gpio_event_slot_t *nora_gpio_event_slot_find_free(void)
+{
+    unsigned i;
+
+    for (i = 0u; i < NORA_GPIO_EVENT_SLOT_COUNT; i++)
+    {
+        if (s_event_slots[i].callback == 0)
+        {
+            return &s_event_slots[i];
+        }
+    }
+    return 0;
+}
+
 static bool nora_gpio_event_trigger_valid(nora_gpio_event_edge_t trigger)
 {
-    return (trigger == NORA_GPIO_EVENT_EDGE_EITHER);
+    return ((trigger == NORA_GPIO_EVENT_EDGE_FALLING) ||
+            (trigger == NORA_GPIO_EVENT_EDGE_RISING) ||
+            (trigger == NORA_GPIO_EVENT_EDGE_EITHER));
 }
 
 static bool nora_gpio_event_trigger_matches(nora_gpio_event_edge_t trigger,

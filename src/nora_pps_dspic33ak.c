@@ -8,13 +8,15 @@
  *   - output pin register  : _RP<nn>R       (RPORx bit-field alias)
  *   - input-select register: _<sig>R        (RPINRx bit-field alias)
  * A peripheral / RP the selected device header does not define is left out of the
- * relevant switch and the call returns false -- no per-device part-number conditionals.
+ * relevant switch and the call returns false. The version-pinned AK1024 EA
+ * output-code exception is isolated in nora_pps_ak1024_ea_compat.h.
  */
 
 #include "nora_pps.h"
 #include "nora_gpio.h"   /* nora_gpio_rp_config_digital_input/output (pinmux helpers) */
 
 #include <xc.h>
+#include "nora_pps_ak1024_ea_compat.h"
 
 /* Virtual RP range (RPV0..RPV15). Padless PPS endpoints; see the header. The bounds
  * are only a fast reject -- which of them the selected device actually has is decided
@@ -220,6 +222,30 @@ static bool nora_pps_get_output_code(nora_pps_output_t output, uint8_t *code)
 #endif
 #ifdef _RPOUT_REFO2
     case NORA_PPS_OUTPUT_REFO2: *code = (uint8_t)_RPOUT_REFO2; return true;
+#endif
+#ifdef _RPOUT_OCM1
+    case NORA_PPS_OUTPUT_OCM1: *code = (uint8_t)_RPOUT_OCM1; return true;
+#endif
+#ifdef _RPOUT_OCM2
+    case NORA_PPS_OUTPUT_OCM2: *code = (uint8_t)_RPOUT_OCM2; return true;
+#endif
+#ifdef _RPOUT_OCM3
+    case NORA_PPS_OUTPUT_OCM3: *code = (uint8_t)_RPOUT_OCM3; return true;
+#endif
+#ifdef _RPOUT_OCM4
+    case NORA_PPS_OUTPUT_OCM4: *code = (uint8_t)_RPOUT_OCM4; return true;
+#endif
+#ifdef _RPOUT_OCM5
+    case NORA_PPS_OUTPUT_OCM5: *code = (uint8_t)_RPOUT_OCM5; return true;
+#endif
+#ifdef _RPOUT_OCM6
+    case NORA_PPS_OUTPUT_OCM6: *code = (uint8_t)_RPOUT_OCM6; return true;
+#endif
+#ifdef _RPOUT_OCM7
+    case NORA_PPS_OUTPUT_OCM7: *code = (uint8_t)_RPOUT_OCM7; return true;
+#endif
+#ifdef _RPOUT_OCM8
+    case NORA_PPS_OUTPUT_OCM8: *code = (uint8_t)_RPOUT_OCM8; return true;
 #endif
     default:
         break;
@@ -1194,6 +1220,14 @@ bool nora_pps_route_output(nora_pps_output_t output, nora_gpio_rp_t rp)
     return ok;
 }
 
+bool nora_pps_clear_output(nora_gpio_rp_t rp)
+{
+    nora_pps_unlock();
+    bool ok = nora_pps_write_output_rp(rp, 0u);   /* Default Port: LAT drives the pin. */
+    nora_pps_lock();
+    return ok;
+}
+
 bool nora_pps_find_output_rp(nora_pps_output_t output, nora_gpio_rp_t *rp)
 {
     uint8_t want;
@@ -1357,6 +1391,34 @@ bool nora_pps_route_input(nora_pps_input_t input, nora_gpio_rp_t rp)
 #ifdef _CAN2RXR
     case NORA_PPS_INPUT_CAN2RX: _CAN2RXR = rp; break;
 #endif
+    /* SCCP/MCCP external time-base clocks (TCKIx). */
+#ifdef _TCKI1R
+    case NORA_PPS_INPUT_TCKI1: _TCKI1R = rp; break;
+#endif
+#ifdef _TCKI2R
+    case NORA_PPS_INPUT_TCKI2: _TCKI2R = rp; break;
+#endif
+#ifdef _TCKI3R
+    case NORA_PPS_INPUT_TCKI3: _TCKI3R = rp; break;
+#endif
+#ifdef _TCKI4R
+    case NORA_PPS_INPUT_TCKI4: _TCKI4R = rp; break;
+#endif
+#ifdef _TCKI5R
+    case NORA_PPS_INPUT_TCKI5: _TCKI5R = rp; break;
+#endif
+#ifdef _TCKI6R
+    case NORA_PPS_INPUT_TCKI6: _TCKI6R = rp; break;
+#endif
+#ifdef _TCKI7R
+    case NORA_PPS_INPUT_TCKI7: _TCKI7R = rp; break;
+#endif
+#ifdef _TCKI8R
+    case NORA_PPS_INPUT_TCKI8: _TCKI8R = rp; break;
+#endif
+#ifdef _TCKI9R
+    case NORA_PPS_INPUT_TCKI9: _TCKI9R = rp; break;
+#endif
     /* External interrupts. INT1..INT3 exist on both families; _INT4R is AK-only. */
 #ifdef _INT1R
     case NORA_PPS_INPUT_INT1: _INT1R = rp; break;
@@ -1401,4 +1463,16 @@ bool nora_pinmux_route_output(nora_pps_output_t function, nora_gpio_rp_t rp,
         return false;
     }
     return nora_pps_route_output(function, rp);
+}
+
+bool nora_pinmux_can_route_output(nora_pps_output_t function, nora_gpio_rp_t rp)
+{
+    uint8_t code;
+    nora_gpio_pin_t pin;
+
+    /* The three conditions nora_pinmux_route_output() can fail on, in its
+     * order: GPIO pin (rp -> pin), output code, output-select register. */
+    return nora_gpio_pin_from_rp(rp, &pin) &&
+           nora_pps_get_output_code(function, &code) &&
+           nora_pps_rp_is_defined(rp);
 }
